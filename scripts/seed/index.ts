@@ -74,7 +74,7 @@ async function main() {
   console.log("  ", sfResult);
 
   console.log("Seeding Tempo worklogs (always simulated)...");
-  const tempoCount = await seedTempoWorklogs(prisma);
+  const tempoCount = await seedTempoWorklogs(prisma, messByKey);
   await writeConnectorState(prisma, {
     sourceName: "Tempo",
     status: "SIMULATED",
