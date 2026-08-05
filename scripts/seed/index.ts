@@ -4,8 +4,8 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { AS_OF_DATE } from "@/domain/constants";
 import { seedConsultants, seedUtilizationTargets, seedRateCard, seedJourneySetupFees } from "./reference-data";
 import { seedEngagements } from "./engagements";
-import { JiraFixtureAdapter } from "@/sync/adapters/jira-fixture-adapter";
-import { SalesforceFixtureAdapter } from "@/sync/adapters/salesforce-fixture-adapter";
+import { JiraLiveAdapter } from "@/sync/adapters/jira-live-adapter";
+import { SalesforceLiveAdapter } from "@/sync/adapters/salesforce-live-adapter";
 import { writeConnectorState } from "@/sync/types";
 import { seedTempoWorklogs } from "./tempo";
 import { seedDependencyRegister } from "./dependencies";
@@ -53,8 +53,8 @@ async function main() {
   console.log("Seeding engagements...");
   const { idByKey: engagementIdByKey, messByKey, soldDaysByKey } = await seedEngagements(prisma, consultantIdByKey);
 
-  console.log("Running Jira fixture sync...");
-  const jiraAdapter = new JiraFixtureAdapter();
+  console.log("Running Jira LIVE sync (real Jira Cloud site)...");
+  const jiraAdapter = new JiraLiveAdapter();
   const jiraResult = await jiraAdapter.sync({
     prisma,
     asOf: AS_OF_DATE,
@@ -63,8 +63,8 @@ async function main() {
   await writeConnectorState(prisma, jiraResult);
   console.log("  ", jiraResult);
 
-  console.log("Running Salesforce fixture sync...");
-  const sfAdapter = new SalesforceFixtureAdapter();
+  console.log("Running Salesforce LIVE sync (real Salesforce org)...");
+  const sfAdapter = new SalesforceLiveAdapter();
   const sfResult = await sfAdapter.sync({
     prisma,
     asOf: AS_OF_DATE,
