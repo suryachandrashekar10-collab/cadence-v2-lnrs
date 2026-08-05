@@ -33,24 +33,34 @@ export function QueueTable({ rows }: { rows: QueueRow[] }) {
 
   return (
     <div className="rounded-md border border-border bg-surface overflow-hidden">
-      <table className="w-full text-[13px]">
+      <table className="w-full text-[13px] border-collapse">
         <thead>
           <tr className="border-b border-border bg-surface-sunken">
-            <Th onClick={() => toggleSort("clientName")} active={sortKey === "clientName"} desc={sortDesc} className="text-left pl-4">
+            <Th onClick={() => toggleSort("clientName")} active={sortKey === "clientName"} desc={sortDesc} className="text-left pl-4 w-[26%]">
               Engagement
             </Th>
-            <Th className="text-left">Tier</Th>
-            <Th className="text-left">Stage</Th>
-            <Th className="text-left">PM</Th>
-            <Th onClick={() => toggleSort("score")} active={sortKey === "score"} desc={sortDesc} className="text-left">
+            <Th className="text-left w-[9%]">Tier</Th>
+            <Th className="text-left w-[13%]">Stage</Th>
+            <Th className="text-left w-[10%]">PM</Th>
+            <Th onClick={() => toggleSort("score")} active={sortKey === "score"} desc={sortDesc} className="text-left w-[9%]">
               Score
             </Th>
             <Th className="text-left">Top driver</Th>
-            <Th onClick={() => toggleSort("daysToGoLive")} active={sortKey === "daysToGoLive"} desc={sortDesc} className="text-right">
-              Days to go-live
+            <Th
+              onClick={() => toggleSort("daysToGoLive")}
+              active={sortKey === "daysToGoLive"}
+              desc={sortDesc}
+              className="text-right w-[8%] whitespace-nowrap"
+            >
+              Go-live
             </Th>
-            <Th onClick={() => toggleSort("forecastGmPct")} active={sortKey === "forecastGmPct"} desc={sortDesc} className="text-right pr-4">
-              Forecast GM%
+            <Th
+              onClick={() => toggleSort("forecastGmPct")}
+              active={sortKey === "forecastGmPct"}
+              desc={sortDesc}
+              className="text-right pr-4 w-[7%] whitespace-nowrap"
+            >
+              GM%
             </Th>
           </tr>
         </thead>
@@ -61,10 +71,10 @@ export function QueueTable({ rows }: { rows: QueueRow[] }) {
               <Fragment key={row.engagementId}>
                 <tr
                   onClick={() => setExpanded(isOpen ? null : row.engagementId)}
-                  className="h-8 border-b border-border/70 last:border-b-0 hover:bg-surface-hover cursor-pointer group"
+                  className="h-11 border-b border-border/70 last:border-b-0 hover:bg-surface-hover cursor-pointer"
                 >
-                  <td className="pl-4 pr-2">
-                    <div className="flex items-center gap-1.5">
+                  <Td className="pl-4">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <svg
                         width="10"
                         height="10"
@@ -76,21 +86,23 @@ export function QueueTable({ rows }: { rows: QueueRow[] }) {
                       <EngagementTrigger jiraProjectKey={row.jiraProjectKey} className="text-text font-medium truncate">
                         {row.clientName}
                       </EngagementTrigger>
-                      <span className="font-mono text-[11px] text-text-faint">{row.jiraProjectKey}</span>
+                      <span className="font-mono text-[11px] text-text-faint shrink-0">{row.jiraProjectKey}</span>
                     </div>
-                  </td>
-                  <td className="text-text-muted">{formatTier(row.journeyTier)}</td>
-                  <td className="text-text-muted">{formatStage(row.currentStage)}</td>
-                  <td className="text-text-muted">{row.pmName}</td>
-                  <td>
+                  </Td>
+                  <Td className="text-text-muted">{formatTier(row.journeyTier)}</Td>
+                  <Td className="text-text-muted">{formatStage(row.currentStage)}</Td>
+                  <Td className="text-text-muted truncate">{row.pmName}</Td>
+                  <Td>
                     {row.score.facts.length > 0 ? (
                       <EvidenceTrigger
+                        variant="chip"
                         title={`${row.clientName} — score breakdown`}
                         subtitle={`${row.score.facts.length} contributing fact${row.score.facts.length === 1 ? "" : "s"}`}
                         evidence={row.score.facts.flatMap((f) => f.evidence)}
+                        className="inline-flex items-center gap-1.5 -mx-1 px-1 py-0.5"
                       >
                         <BandLozenge band={row.score.band} />
-                        <span className="ml-1.5 font-mono tabular text-xs text-text-muted">{row.score.score}</span>
+                        <span className="font-mono tabular text-xs text-text-muted">{row.score.score}</span>
                       </EvidenceTrigger>
                     ) : (
                       <span className="inline-flex items-center gap-1.5">
@@ -98,24 +110,24 @@ export function QueueTable({ rows }: { rows: QueueRow[] }) {
                         <span className="font-mono tabular text-xs text-text-muted">{row.score.score}</span>
                       </span>
                     )}
-                  </td>
-                  <td className="text-text-muted truncate max-w-[220px]">{row.score.facts[0]?.label ?? "No open facts"}</td>
-                  <td className={`text-right font-mono tabular ${row.daysToGoLive < 0 ? "text-text-faint" : "text-text"}`}>
+                  </Td>
+                  <Td className="text-text-muted truncate max-w-0">{row.score.facts[0]?.label ?? "No open facts"}</Td>
+                  <Td className={`text-right font-mono tabular whitespace-nowrap ${row.daysToGoLive < 0 ? "text-text-faint" : "text-text"}`}>
                     {row.daysToGoLive < 0 ? `${Math.abs(row.daysToGoLive)}d ago` : `${row.daysToGoLive}d`}
-                  </td>
-                  <td className="text-right font-mono tabular pr-4">
+                  </Td>
+                  <Td className="text-right font-mono tabular pr-4">
                     {row.forecastGmPct != null ? (
                       <span className={row.forecastGmPct < 30 ? "text-crit" : "text-text"}>{row.forecastGmPct.toFixed(0)}%</span>
                     ) : (
                       <span className="text-text-faint">—</span>
                     )}
-                  </td>
+                  </Td>
                 </tr>
                 {isOpen && (
                   <tr className="bg-surface-sunken/60">
-                    <td colSpan={8} className="px-4 py-2">
+                    <td colSpan={8} className="px-4 py-3">
                       {row.score.facts.length === 0 ? (
-                        <p className="text-xs text-text-faint py-2">No component facts triggered a score for this engagement.</p>
+                        <p className="text-xs text-text-faint py-1">No component facts triggered a score for this engagement.</p>
                       ) : (
                         <div className="flex flex-col divide-y divide-border/60">
                           {row.score.facts.map((fact, i) => (
@@ -124,7 +136,14 @@ export function QueueTable({ rows }: { rows: QueueRow[] }) {
                                 <div className="text-xs text-text">{fact.label}</div>
                                 <div className="text-[11px] text-text-muted mt-0.5">{fact.detail}</div>
                               </div>
-                              <EvidenceTrigger title={fact.component} subtitle={fact.label} points={fact.points} evidence={fact.evidence} className="shrink-0">
+                              <EvidenceTrigger
+                                variant="chip"
+                                title={fact.component}
+                                subtitle={fact.label}
+                                points={fact.points}
+                                evidence={fact.evidence}
+                                className="shrink-0 px-2 py-1"
+                              >
                                 <span className="font-mono tabular text-xs">+{fact.points}</span>
                               </EvidenceTrigger>
                             </div>
@@ -143,6 +162,10 @@ export function QueueTable({ rows }: { rows: QueueRow[] }) {
   );
 }
 
+function Td({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <td className={`px-3 py-2 ${className ?? ""}`}>{children}</td>;
+}
+
 function Th({
   children,
   onClick,
@@ -159,7 +182,7 @@ function Th({
   return (
     <th
       onClick={onClick}
-      className={`h-9 text-[11px] font-semibold uppercase tracking-wide text-text-faint select-none ${
+      className={`h-9 px-3 text-[11px] font-semibold uppercase tracking-wide text-text-faint select-none ${
         onClick ? "cursor-pointer hover:text-text-muted" : ""
       } ${className ?? ""}`}
     >

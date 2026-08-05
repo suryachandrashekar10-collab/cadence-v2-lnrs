@@ -89,23 +89,37 @@ function salesforceUrl(opportunityId: string): string {
   return `${process.env.SALESFORCE_LOGIN_URL}/${opportunityId}`;
 }
 
+// Exported so callers that need the engagement anyway (the queue list, the
+// detail API route) can do ONE query with this same include instead of
+// fetching the engagement once for their own purposes and a second time
+// inside scoring — that duplication was part of the original slow-page bug.
+export const ENGAGEMENT_SCORING_INCLUDE = {
+  owningConsultant: true,
+  dependencyRegisterItems: true,
+  jiraIssues: true,
+  salesforceOpportunity: true,
+  ledgerSnapshot: true,
+  capacityAllocations: { include: { consultant: true } },
+} as const;
+
+type EngagementForScoring = Awaited<ReturnType<typeof loadOneEngagement>>;
+
+async function loadOneEngagement(prisma: PrismaClient, engagementId: string) {
+  return prisma.engagement.findUniqueOrThrow({
+    where: { id: engagementId },
+    include: ENGAGEMENT_SCORING_INCLUDE,
+  });
+}
+
 export async function scoreEngagement(
   prisma: PrismaClient,
   engagementId: string,
   asOf: Date,
-  ctx?: ScoringContext
+  ctx?: ScoringContext,
+  preloaded?: EngagementForScoring
 ): Promise<EngagementScore> {
   const context = ctx ?? (await buildScoringContext(prisma));
-  const engagement = await prisma.engagement.findUniqueOrThrow({
-    where: { id: engagementId },
-    include: {
-      dependencyRegisterItems: true,
-      jiraIssues: true,
-      salesforceOpportunity: true,
-      ledgerSnapshot: true,
-      capacityAllocations: { include: { consultant: true } },
-    },
-  });
+  const engagement = preloaded ?? (await loadOneEngagement(prisma, engagementId));
 
   const facts: ScoreFact[] = [];
 
@@ -258,19 +272,14 @@ export async function scoreEngagement(
 }
 
 export async function scoreAllEngagements(prisma: PrismaClient, asOf: Date): Promise<EngagementScore[]> {
+  // One query for every open engagement's full scoring data, not one query
+  // per engagement — the previous version issued 15+ sequential round trips
+  // to a remote Postgres instance and turned this page into a 10-20s load.
   const [engagements, context] = await Promise.all([
-    prisma.engagement.findMany({ where: { status: { not: "CLOSED" } } }),
+    prisma.engagement.findMany({ where: { status: { not: "CLOSED" } }, include: ENGAGEMENT_SCORING_INCLUDE }),
     buildScoringContext(prisma),
   ]);
-  // Sequential, not Promise.all — each still issues its own engagement query
-  // (dependencies/issues/opportunity/ledger via `include`), and firing all of
-  // those concurrently at a free-tier Postgres instance risks exhausting the
-  // connection pool. The N+1 cost that actually mattered (capacity, worklogs)
-  // is already gone via the shared context.
-  const scores: EngagementScore[] = [];
-  for (const e of engagements) {
-    scores.push(await scoreEngagement(prisma, e.id, asOf, context));
-  }
+  const scores = await Promise.all(engagements.map((e) => scoreEngagement(prisma, e.id, asOf, context, e)));
   return scores.sort((a, b) => b.score - a.score);
 }
 
