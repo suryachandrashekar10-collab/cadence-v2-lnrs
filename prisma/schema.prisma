@@ -1,0 +1,416 @@
+// Cadence v2 canonical schema.
+// Shared by fixtures today (Phase 1) and live Jira/Salesforce sync (Phase 2) —
+// nothing here is fixture-shaped or live-shaped, it's the same tables either way.
+// See v2 PRD section 2 ("Jira schema fidelity") for the field-fidelity requirements
+// this schema is built to satisfy.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- People & targets ----------
+
+enum RoleCode {
+  PROJECT_MANAGER
+  PS_CONSULTANT
+  SOLUTION_ARCHITECT
+  CLIENT_TRAINER
+}
+
+model Consultant {
+  id            String   @id @default(cuid())
+  displayName   String
+  role          RoleCode
+  jiraAccountId String?  @unique
+  timeZone      String   @default("Europe/London")
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  ownedEngagements    Engagement[]         @relation("OwningConsultant")
+  assignedIssues      JiraIssue[]          @relation("Assignee")
+  reportedIssues      JiraIssue[]          @relation("Reporter")
+  tempoWorklogs       TempoWorklog[]
+  capacityAllocations CapacityAllocation[]
+  changelogAuthored   JiraChangelogEntry[]
+
+  @@index([role])
+}
+
+// Role-configurable targets, never a single imported industry default.
+// The PROJECT_MANAGER row at 50% is the load-bearing number in the whole build —
+// it comes directly from R114096's "up to 50% billable" language.
+model UtilizationTarget {
+  id                String   @id @default(cuid())
+  roleCode          RoleCode
+  periodStart       DateTime
+  periodEnd         DateTime
+  billableTargetPct Decimal  @db.Decimal(5, 2)
+  source            String
+
+  @@index([roleCode, periodStart, periodEnd])
+}
+
+// ---------- Rate card (versioned — a mid-engagement rate change is one of the
+// deliberate-mess scenarios, so this can't be a static constant table) ----------
+
+model RateCardVersion {
+  id              String    @id @default(cuid())
+  roleCode        RoleCode
+  billRateGbp     Decimal   @db.Decimal(10, 2)
+  costRateGbp     Decimal   @db.Decimal(10, 2) // synthetic, always labeled as such in the UI
+  costIsSynthetic Boolean   @default(true)
+  effectiveFrom   DateTime
+  effectiveTo     DateTime?
+  sourceNote      String
+
+  @@index([roleCode, effectiveFrom])
+}
+
+model JourneySetupFee {
+  id         String      @id @default(cuid())
+  tier       JourneyTier @unique
+  feeGbp     Decimal     @db.Decimal(10, 2)
+  sourceNote String
+}
+
+// ---------- Engagements ----------
+
+enum JourneyTier {
+  STANDARD
+  ENHANCED
+  MASTER
+  DOCUMENT_CAPTURE_ADDON
+}
+
+enum DeliveryStage {
+  SCOPE_AND_PLAN
+  CONFIGURE_JOURNEY
+  INTEGRATE
+  UAT
+  TRAIN_AND_GO_LIVE
+  ADOPT_AND_OPTIMISE
+}
+
+enum EngagementStatus {
+  MOBILISATION
+  IN_FLIGHT
+  CLOSED
+}
+
+model Engagement {
+  id                   String           @id @default(cuid())
+  jiraProjectKey       String           @unique
+  clientName           String
+  sectorArchetype      String
+  journeyTier          JourneyTier
+  documentCaptureAddon Boolean          @default(false)
+  status               EngagementStatus
+  currentStage         DeliveryStage
+  stageEnteredDate     DateTime
+  owningConsultantId   String
+  owningConsultant     Consultant       @relation("OwningConsultant", fields: [owningConsultantId], references: [id])
+  goLiveTarget         DateTime
+  costBudgetGbp        Decimal?         @db.Decimal(12, 2)
+  createdAt            DateTime         @default(now())
+
+  salesforceOpportunity   SalesforceOpportunity?
+  jiraIssues              JiraIssue[]
+  dependencyRegisterItems DependencyRegisterItem[]
+  capacityAllocations     CapacityAllocation[]
+  changeRequests          ChangeRequest[]
+  ledgerSnapshot          LedgerSnapshot?
+
+  @@index([status])
+  @@index([currentStage])
+}
+
+// ---------- Salesforce (live in Phase 2, seeded fixture in Phase 1) ----------
+
+enum OpportunityStage {
+  CLOSED_WON
+  CONTRACTING
+  IMPLEMENTATION
+}
+
+model SalesforceOpportunity {
+  id                        String           @id @default(cuid())
+  opportunityId             String           @unique // Salesforce-shaped ID, e.g. 0065g00001AbCDeAAN
+  engagementId              String           @unique
+  engagement                Engagement       @relation(fields: [engagementId], references: [id])
+  accountName               String
+  stageName                 OpportunityStage
+  expectedStartDate         DateTime
+  expectedStartDateOriginal DateTime // captures drift: PRD mess scenario "expected start date moved without allocations following"
+  soldValueGbp              Decimal          @db.Decimal(12, 2)
+  soldDays                  Int
+  lastModifiedDate          DateTime
+}
+
+// ---------- Jira (live in Phase 2, seeded fixture in Phase 1) ----------
+
+enum JiraStatusCategory {
+  NEW
+  INDETERMINATE
+  DONE
+}
+
+model JiraIssue {
+  id                       String             @id @default(cuid())
+  key                      String             @unique // e.g. MER-101
+  engagementId             String
+  engagement               Engagement         @relation(fields: [engagementId], references: [id])
+  summary                  String
+  statusId                 String
+  statusName               String
+  statusCategory           JiraStatusCategory
+  issueType                String
+  priority                 String
+  assigneeId               String?
+  assignee                 Consultant?        @relation("Assignee", fields: [assigneeId], references: [id])
+  reporterId               String
+  reporter                 Consultant         @relation("Reporter", fields: [reporterId], references: [id])
+  parentKey                String?
+  labels                   String[]
+  created                  DateTime
+  updated                  DateTime
+  dueDate                  DateTime?
+  originalEstimateSeconds  Int
+  remainingEstimateSeconds Int
+  timeSpentSeconds         Int
+  billabilityCategory      String // "Billable delivery" | "Internal coordination" | "Non-billable / write-off"
+  soldScopeSeconds         Int?
+
+  changelog         JiraChangelogEntry[]
+  worklogs          TempoWorklog[]
+  outboundLinks     JiraIssueLink[]        @relation("FromIssue")
+  inboundLinks      JiraIssueLink[]        @relation("ToIssue")
+  customFieldValues JiraCustomFieldValue[]
+
+  @@index([engagementId])
+  @@index([statusCategory])
+}
+
+// Custom fields as customfield_NNNNN with an explicit mapping table, never hardcoded —
+// per v2 PRD section 2 ("Custom fields ... with an explicit mapping screen").
+model JiraCustomFieldDefinition {
+  id          String @id @default(cuid())
+  fieldId     String @unique // e.g. customfield_10110
+  label       String
+  description String
+
+  values JiraCustomFieldValue[]
+}
+
+model JiraCustomFieldValue {
+  id          String                    @id @default(cuid())
+  issueId     String
+  issue       JiraIssue                 @relation(fields: [issueId], references: [id])
+  fieldId     String
+  definition  JiraCustomFieldDefinition @relation(fields: [fieldId], references: [fieldId])
+  valueText   String?
+  valueNumber Decimal?                  @db.Decimal(12, 2)
+
+  @@unique([issueId, fieldId])
+}
+
+model JiraIssueLink {
+  id          String    @id @default(cuid())
+  fromIssueId String
+  fromIssue   JiraIssue @relation("FromIssue", fields: [fromIssueId], references: [id])
+  toIssueId   String
+  toIssue     JiraIssue @relation("ToIssue", fields: [toIssueId], references: [id])
+  linkType    String    @default("Blocks") // inward "is blocked by" / outward "blocks"
+
+  @@index([fromIssueId])
+  @@index([toIssueId])
+}
+
+// Full transition history — time-in-status drives stage-duration scoring
+// (v2 PRD section 2: "Changelog: full transition history").
+model JiraChangelogEntry {
+  id         String     @id @default(cuid())
+  issueId    String
+  issue      JiraIssue  @relation(fields: [issueId], references: [id])
+  authorId   String
+  author     Consultant @relation(fields: [authorId], references: [id])
+  field      String // "status", "assignee", "remaining estimate", ...
+  fromValue  String?
+  fromString String?
+  toValue    String
+  toString   String
+  created    DateTime
+
+  @@index([issueId, created])
+}
+
+// ---------- Tempo (simulated in Phase 1 & the PRD's own plan — no live sync) ----------
+
+enum TempoApprovalStatus {
+  APPROVED
+  PENDING_APPROVAL
+  UNSUBMITTED
+}
+
+model TempoWorklog {
+  id                  String              @id @default(cuid())
+  tempoWorklogId      Int                 @unique
+  issueId             String
+  issue               JiraIssue           @relation(fields: [issueId], references: [id])
+  authorId            String
+  author              Consultant          @relation(fields: [authorId], references: [id])
+  timeSpentSeconds    Int
+  billableSeconds     Int
+  startDate           DateTime
+  description         String
+  approvalStatus      TempoApprovalStatus
+  approvalStatusSince DateTime // needed for "unapproved > 4h pending > 5 days" scoring
+  workCategory        String // "External" | "Internal" | "Presales" | "Admin"
+  accountCode         String
+
+  @@index([issueId])
+  @@index([approvalStatus])
+}
+
+// ---------- Dependency register (owner-split, layered on top of raw Jira links —
+// Jira itself has no concept of "owner", so this is Cadence's own model) ----------
+
+enum DependencyOwner {
+  LNRS_PROFESSIONAL_SERVICES
+  CUSTOMER
+  THIRD_PARTY_DATA_SUPPLIER
+}
+
+enum DependencyStatus {
+  OPEN
+  AT_RISK
+  RESOLVED
+}
+
+model DependencyRegisterItem {
+  id               String           @id @default(cuid())
+  engagementId     String
+  engagement       Engagement       @relation(fields: [engagementId], references: [id])
+  description      String
+  owner            DependencyOwner
+  ownerName        String
+  raisedDate       DateTime
+  resolvedDate     DateTime?
+  status           DependencyStatus
+  blockingIssueKey String?
+
+  @@index([engagementId])
+  @@index([owner, status])
+}
+
+// ---------- Capacity (16-week forward grid; also where the double-allocation
+// mess scenario lives) ----------
+
+model CapacityAllocation {
+  id               String      @id @default(cuid())
+  consultantId     String
+  consultant       Consultant  @relation(fields: [consultantId], references: [id])
+  engagementId     String?
+  engagement       Engagement? @relation(fields: [engagementId], references: [id])
+  weekStartDate    DateTime
+  plannedSeconds   Int
+  availableSeconds Int
+  category         String // "Billable delivery" | "Internal coordination" | "Presales" | "Leave" | "Holiday"
+
+  @@index([consultantId, weekStartDate])
+  @@index([engagementId, weekStartDate])
+}
+
+// ---------- Commercial ledger (vendor-neutral — never branded as a named PSA) ----------
+
+model LedgerSnapshot {
+  id                 String     @id @default(cuid())
+  engagementId       String     @unique
+  engagement         Engagement @relation(fields: [engagementId], references: [id])
+  loggedDaysToDate   Decimal    @db.Decimal(6, 2)
+  approvedDaysToDate Decimal    @db.Decimal(6, 2)
+  billedDaysToDate   Decimal    @db.Decimal(6, 2)
+  writeOffDays       Decimal    @db.Decimal(6, 2)
+  forecastGmPct      Decimal?   @db.Decimal(5, 2)
+  varianceReasonCode String // "None" | "Scope change" | "Delay" | "Write-off" | "Discount applied"
+  asOf               DateTime
+}
+
+model ChangeRequest {
+  id           String     @id @default(cuid())
+  engagementId String
+  engagement   Engagement @relation(fields: [engagementId], references: [id])
+  reasonCode   String
+  soldDayDelta Int
+  raisedDate   DateTime
+  status       String // "Draft" | "Approved" | "Rejected"
+
+  @@index([engagementId])
+}
+
+// ---------- Audit log — the governance proof, a visible surface not a hidden table ----------
+
+model AuditLogEntry {
+  id          String   @id @default(cuid())
+  actor       String
+  actionType  String // Reassign | RaiseChangeRequest | EscalateDependency | ApproveTimesheetBatch |
+  // RejectTimesheetBatch | ReforecastETC | WriteOffTime | Snooze
+  entityType  String // "Engagement" | "DependencyRegisterItem" | "TempoWorklog" | "CapacityAllocation" | ...
+  entityId    String
+  beforeValue Json?
+  afterValue  Json?
+  reason      String
+  timestamp   DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([timestamp])
+}
+
+// ---------- Connector state machine (v2 PRD section 2: every connector exposes
+// CONNECTED / DEGRADED / SIMULATED / ERROR + last successful sync) ----------
+
+enum ConnectorStatus {
+  CONNECTED
+  DEGRADED
+  SIMULATED
+  ERROR
+}
+
+model ConnectorState {
+  id                   String          @id @default(cuid())
+  sourceName           String          @unique // "Jira" | "Salesforce" | "Tempo" | "CommercialLedger"
+  status               ConnectorStatus
+  lastSuccessfulSyncAt DateTime?
+  recordCounts         Json?
+  errorMessage         String?
+  updatedAt            DateTime        @updatedAt
+}
+
+// Incremental sync watermarks — Jira `updated`, Salesforce `LastModifiedDate`.
+model SyncCursor {
+  id          String   @id @default(cuid())
+  sourceName  String
+  cursorField String
+  cursorValue String
+  updatedAt   DateTime @updatedAt
+
+  @@unique([sourceName, cursorField])
+}
+
+// Immutable raw envelopes stored before transformation, so a transform bug is
+// always replayable against the exact original payload.
+model RawEnvelope {
+  id              String   @id @default(cuid())
+  sourceName      String
+  entityType      String
+  externalId      String
+  payload         Json
+  payloadHash     String
+  extractedAt     DateTime @default(now())
+  sourceUpdatedAt DateTime
+
+  @@index([sourceName, entityType, externalId])
+}
